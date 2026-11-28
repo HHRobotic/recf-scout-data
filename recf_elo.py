@@ -32,9 +32,10 @@ Re-running is safe: finished events/divisions are read from ./cache; only missin
 ones hit the API. A failed request is never treated as 'no matches'.
 
 Design (each point is one simple rule)
-  1. Result = win-weighted score: a win is worth >= 0.65, a shutout 1.0, tie 0.5. A win never lowers a rating
-     and a loss never raises one.
-  2. Alliance rating = mean of teammates; each teammate moves by its own K.
+  1. Result = win-weighted score: a win is worth >= 0.65, a shutout 1.0, tie 0.5. A win never lowers a rating,
+     a loss never raises one, and even a narrow win by a heavy favourite earns a small gain.
+  2. Alliance rating = mean of teammates. Each team's own K sets its share of its alliance's change, and both
+     alliances move by equal and opposite totals, so every match is an even trade (nets to exactly zero).
   3. K decays with experience: 40 (rookie) -> 16 (30+ matches).
   4. Surrogate ("sitting"/asterisk) appearances count like any other match (--skip-surrogates to disable).
   5. Event weight on K: scrimmage/workshop 0.5, signature/championship 1.25, playoffs x0.75.
@@ -62,6 +63,7 @@ from datetime import datetime, timedelta, timezone
 # ----------------------------- tunables -----------------------------------
 BASE_RATING = 1500.0
 K_MAX, K_MIN, K_DECAY_MATCHES = 40.0, 16.0, 30
+MIN_WIN_SHARE = 0.10      # a win always closes at least this share of the gap between expected result and a clean win
 WIN_FLOOR = 0.30          # a win scores 0.5 + 0.5*(0.30 + 0.70*margin) >= 0.65
 MAX_DELTA = 32.0          # clamp on any single-match rating change
 SHRINK_N = 12             # confidence = n / (n + SHRINK_N)
@@ -400,13 +402,15 @@ def norm_match(m, include_playoffs, skip_surrogates=False):
     (red, rs), (blue, bs) = sides["red"], sides["blue"]
     if (rs == 0 and bs == 0) or {t[0] for t in red} & {t[0] for t in blue}:
         return None
-    return {"key": (m.get("scheduled") or "9999", rnd, m.get("instance") or 0, m.get("matchnum") or 0),
+    return {"key": (m.get("scheduled") or "9999", PLAY_ORDER.get(rnd, 9), m.get("instance") or 0, m.get("matchnum") or 0),
             "red": red, "blue": blue, "rs": rs, "bs": bs, "playoff": playoff,
             "id": m.get("id"), "name": m.get("name") or "", "round": rnd, "instance": m.get("instance") or 0,
             "matchnum": m.get("matchnum") or 0, "scheduled": m.get("scheduled") or "", "field": m.get("field") or "",
             "sur": sur}
 
 
+# Order matches are played in. The round CODES are not in playing order: the Round of 16 is 6, but it comes before the quarterfinals (3).
+PLAY_ORDER = {1: 0, 2: 1, 6: 2, 3: 3, 4: 4, 5: 5}
 PLAYOFF_BREAK_MIN = 20      # assumed pause between the last qualification match and the first playoff match
 
 
@@ -426,8 +430,8 @@ def estimate_times(jms, event_start):
     base = parse_iso(event_start) or datetime(2000, 1, 1)
     plans, all_gaps = [], []
     for ms in divs.values():
-        seq = sorted(ms, key=lambda m: (m.get("round") or 0, m.get("instance") or 0, m.get("matchnum") or 0,
-                                        m.get("id") or 0))
+        seq = sorted(ms, key=lambda m: (PLAY_ORDER.get(m.get("round") or 0, 9), m.get("instance") or 0,
+                                        m.get("matchnum") or 0, m.get("id") or 0))
         times = [parse_iso(m.get("scheduled")) for m in seq]
         known = sorted(x for x in times if x)
         gaps = sorted(b - a for a, b in zip(known, known[1:]) if timedelta(0) < b - a <= timedelta(minutes=30))
@@ -928,20 +932,40 @@ class Elo:
         sign = (diff > 0) - (diff < 0)
         margin = abs(diff) / max(m["rs"] + m["bs"], 1)
         s_red = 0.5 + 0.5 * sign * (WIN_FLOOR + (1 - WIN_FLOOR) * margin)
+        # A narrow win by a heavy favourite scores below its expected result. Without a floor that would leave the
+        # match with nothing to hand out (everyone stays put). So a win always closes at least MIN_WIN_SHARE of the gap
+        # between the expected result and a clean win: a small, never-zero gain for the winners.
+        if sign > 0:
+            s_red = max(s_red, exp_red + MIN_WIN_SHARE * (1 - exp_red))
+        elif sign < 0:
+            s_red = min(s_red, exp_red - MIN_WIN_SHARE * exp_red)
         w = weight * (PLAYOFF_WEIGHT if m["playoff"] else 1.0)
         before = {k: t["rating"] for t, k, _ in red + blue}
+        raw = {}
         for side, score, exp in ((red, s_red, exp_red), (blue, 1 - s_red, 1 - exp_red)):
-            for t, _, sitting in side:
+            for t, k, sitting in side:
+                if not sitting:
+                    raw[k] = k_factor(t["n"]) * w * (score - exp)
+        # Every match is an even trade. Each team's own K decides its SHARE of its alliance's change, but both
+        # alliances move by the same total in opposite directions, so the four changes always add up to zero.
+        rt = sum(raw[k] for t, k, s in red if not s)
+        bt = sum(raw[k] for t, k, s in blue if not s)
+        pot = (rt - bt) / 2
+        if (diff > 0 and pot < 0) or (diff < 0 and pot > 0):
+            pot = 0.0        # a win never lowers a rating and a loss never raises one
+        delta = {}
+        for side, tot, sgn in ((red, rt, 1), (blue, bt, -1)):
+            for t, k, s in side:
+                if not s:
+                    delta[k] = raw[k] * (sgn * pot / tot) if tot else 0.0
+        top = max((abs(x) for x in delta.values()), default=0.0)
+        if top > MAX_DELTA:  # cap with ONE shared scale so the trade stays even
+            delta = {k: x * MAX_DELTA / top for k, x in delta.items()}
+        for side, score in ((red, s_red), (blue, 1 - s_red)):
+            for t, k, sitting in side:
                 if sitting:
                     continue
-                delta = max(-MAX_DELTA, min(MAX_DELTA, k_factor(t["n"]) * w * (score - exp)))
-                # A win never lowers a rating and a loss never raises one. A narrow win by a heavy favourite scores
-                # below its expected result, which would otherwise cost the winners points and pay the losers.
-                if score > 0.5:
-                    delta = max(0.0, delta)
-                elif score < 0.5:
-                    delta = min(0.0, delta)
-                t["rating"] += delta
+                t["rating"] += delta[k]
                 t["n"] += 1
                 t["events"].add(eid)
                 if score > 0.5:
@@ -1276,7 +1300,7 @@ def write_outputs(rows, out_dir):
 
 # ----------------------------- history + JSON publishing ------------------
 SCHEMA_VERSION = 1
-METHOD_VERSION = "2026.11.4"          # bump whenever a rating / value constant changes
+METHOD_VERSION = "2026.11.5"          # bump whenever a rating / value constant changes
 TEST_EVENT_PATTERN = re.compile(r"\b(test|tests|testing|demo|sandbox)\b", re.I)
 LIVE_HOURS_AFTER_END = 36
 TEAM_FIELDS = ["team", "name", "organization", "region", "grade", "value", "value_elo", "value_ts", "value_ccwm",
@@ -1371,7 +1395,8 @@ def build_team_matches(world):
                         "result": res, "sitting": tm["sitting"], "elo_before": tm.get("elo_before"),
                         "elo_after": tm.get("elo_after"), "elo_delta": tm.get("elo_delta")})
     for lst in out.values():
-        lst.sort(key=lambda x: (x["scheduled_est"], str(x["event_id"]), x["round"] or 0, x["instance"], x["matchnum"]))
+        lst.sort(key=lambda x: (x["scheduled_est"], str(x["event_id"]), PLAY_ORDER.get(x["round"] or 0, 9), x["instance"],
+                                x["matchnum"]))
     return out
 
 
@@ -1463,7 +1488,8 @@ def publish_json(a, rows, ws_rows, events, world, report, client, ccwm_ev, histo
     for eid in list(world["event_matches"]):
         world["event_matches"][eid] = sorted(
             with_elo(eid, world["event_matches"][eid], elo_log),
-            key=lambda m: (m["scheduled_est"], m["division"] or 0, m["round"] or 0, m["instance"], m["matchnum"]))
+            key=lambda m: (m["scheduled_est"], m["division"] or 0, PLAY_ORDER.get(m["round"] or 0, 9), m["instance"],
+                           m["matchnum"]))
     tmatches = build_team_matches(world)
     by_event, meta = world["by_event"], world["meta"]
 
