@@ -32,8 +32,10 @@ Re-running is safe: finished events/divisions are read from ./cache; only missin
 ones hit the API. A failed request is never treated as 'no matches'.
 
 Design (each point is one simple rule)
-  1. Result = win-weighted score: a win is worth >= 0.65, a shutout 1.0, tie 0.5. A win never lowers a rating,
-     a loss never raises one, and even a narrow win by a heavy favourite earns a small gain.
+  1. Result = win-weighted score: a win is worth >= 0.65, a shutout 1.0, tie 0.5. It is compared with an EXPECTED
+     result on the same scale (0.5 + slope x (win probability - 0.5)); the slope follows the season's score noise
+     (prior 0.68, updated after every event). So a win much narrower than expected can lower the winners, a normal win changes little and a
+     blowout raises them; ties and upsets follow the same rule.
   2. Alliance rating = mean of teammates. Each team's own K sets its share of its alliance's change, and both
      alliances move by equal and opposite totals, so every match is an even trade (nets to exactly zero).
   3. K decays with experience: 40 (rookie) -> 16 (30+ matches).
@@ -49,6 +51,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import functools
 import json
 import math
 import os
@@ -63,7 +66,16 @@ from datetime import datetime, timedelta, timezone
 # ----------------------------- tunables -----------------------------------
 BASE_RATING = 1500.0
 K_MAX, K_MIN, K_DECAY_MATCHES = 40.0, 16.0, 30
-MIN_WIN_SHARE = 0.10      # a win always closes at least this share of the gap between expected result and a clean win
+# The EXPECTED result is calibrated to the margin-based result: expected = 0.5 + slope x (win probability - 0.5).
+# A win probability of 0.9 does not mean an average result of 0.9 (a normal win scores ~0.75), so comparing the two
+# directly drags favourites down. How compressed the margin-based result is depends on how noisy the scores are, so
+# the slope is derived from the season's own score noise (what is left of each alliance's score after the OPR fit,
+# measured event by event) and blended with a prior until enough events have been seen. The noise is measured from the
+# scores alone, never from the ratings, so the slope cannot get tangled up with how spread out the ratings are.
+# Each event uses only the events BEFORE it, so published match history never changes when new results arrive.
+ELO_SLOPE_PRIOR = 0.68
+ELO_SLOPE_PRIOR_DOF = 400        # the prior counts as this many degrees of freedom of noise evidence (~10 events)
+ELO_SLOPE_MIN, ELO_SLOPE_MAX = 0.35, 1.0
 WIN_FLOOR = 0.30          # a win scores 0.5 + 0.5*(0.30 + 0.70*margin) >= 0.65
 MAX_DELTA = 32.0          # clamp on any single-match rating change
 SHRINK_N = 12             # confidence = n / (n + SHRINK_N)
@@ -886,6 +898,31 @@ def build_seeds(skills):
             for t, v in totals.items() if v > 0}
 
 
+@functools.lru_cache(maxsize=1024)
+def _structural_slope(sigma_q, total_q):
+    sd = math.sqrt(2) * sigma_q            # the score gap between two alliances
+    zs = [-5 + 0.1 * i for i in range(101)]
+    wz = [_N01.pdf(z) * 0.1 for z in zs]
+    num = den = 0.0
+    for k in range(1, 46):                 # favourites with a win probability from 0.51 to 0.95
+        p = 0.5 + 0.01 * k
+        d = sd * _N01.inv_cdf(p)
+        exp_s = 0.0
+        for z, w in zip(zs, wz):
+            diff = d + sd * z
+            sign = (diff > 0) - (diff < 0)
+            exp_s += w * (0.5 + 0.5 * sign * (WIN_FLOOR + (1 - WIN_FLOOR) * abs(diff) / total_q))
+        num += (exp_s - 0.5) * (p - 0.5)
+        den += (p - 0.5) ** 2
+    return num / den
+
+
+def structural_slope(sigma, total):
+    """Average margin-based result of a favourite vs its win probability, if each alliance's score is Normal with
+    standard deviation sigma and matches total about `total` points: expected = 0.5 + slope x (win probability - 0.5)."""
+    return _structural_slope(max(round(sigma * 4) / 4, 0.25), max(round(total / 2) * 2, 2))
+
+
 def iter_matches(events):
     """Deterministic replay order shared by every rating system: event date, event id, schedule."""
     for ev in sorted(events, key=lambda e: (e["start"], str(e["id"]))):
@@ -899,6 +936,31 @@ class Elo:
         self.teams = {}
         self.parent = {}
         self.log = {}          # (event id, match id) -> {team: (rating before, rating after)}
+        self.detail = {}       # (event id, match id) -> how the result compared with what was expected
+        self._slope = ELO_SLOPE_PRIOR
+        self.n_rss = self.n_dof = self.t_sum = self.t_n = 0
+        self.noise = None      # what the slope is based on: {"sd", "total", "dof", "implied"}
+
+    @property
+    def slope(self):
+        return max(ELO_SLOPE_MIN, min(ELO_SLOPE_MAX, self._slope))
+
+    def end_event(self, ev):
+        """Learn from a finished event. The slope for the NEXT events blends the prior with the value implied by the
+        score noise measured so far."""
+        info = []
+        if _event_ccwm(ev, info) is None or not info or info[0][1] <= 0:
+            return
+        self.n_rss += info[0][0]
+        self.n_dof += info[0][1]
+        qual = [m for m in ev["matches"] if not m["playoff"]]
+        self.t_sum += sum(m["rs"] + m["bs"] for m in qual)
+        self.t_n += len(qual)
+        sigma, total = math.sqrt(self.n_rss / self.n_dof), self.t_sum / self.t_n
+        implied = max(ELO_SLOPE_MIN, min(ELO_SLOPE_MAX, structural_slope(sigma, total)))
+        wgt = self.n_dof / (self.n_dof + ELO_SLOPE_PRIOR_DOF)
+        self._slope = (1 - wgt) * ELO_SLOPE_PRIOR + wgt * implied
+        self.noise = {"sd": sigma, "total": total, "dof": self.n_dof, "implied": implied}
 
     def team(self, key, name=""):
         t = self.teams.get(key)
@@ -932,17 +994,12 @@ class Elo:
         sign = (diff > 0) - (diff < 0)
         margin = abs(diff) / max(m["rs"] + m["bs"], 1)
         s_red = 0.5 + 0.5 * sign * (WIN_FLOOR + (1 - WIN_FLOOR) * margin)
-        # A narrow win by a heavy favourite scores below its expected result. Without a floor that would leave the
-        # match with nothing to hand out (everyone stays put). So a win always closes at least MIN_WIN_SHARE of the gap
-        # between the expected result and a clean win: a small, never-zero gain for the winners.
-        if sign > 0:
-            s_red = max(s_red, exp_red + MIN_WIN_SHARE * (1 - exp_red))
-        elif sign < 0:
-            s_red = min(s_red, exp_red - MIN_WIN_SHARE * exp_red)
+        slope = self.slope                      # learned from earlier matches only
+        exp_s = 0.5 + slope * (exp_red - 0.5)   # expected margin-based result, on the same scale as s_red
         w = weight * (PLAYOFF_WEIGHT if m["playoff"] else 1.0)
         before = {k: t["rating"] for t, k, _ in red + blue}
         raw = {}
-        for side, score, exp in ((red, s_red, exp_red), (blue, 1 - s_red, 1 - exp_red)):
+        for side, score, exp in ((red, s_red, exp_s), (blue, 1 - s_red, 1 - exp_s)):
             for t, k, sitting in side:
                 if not sitting:
                     raw[k] = k_factor(t["n"]) * w * (score - exp)
@@ -951,8 +1008,6 @@ class Elo:
         rt = sum(raw[k] for t, k, s in red if not s)
         bt = sum(raw[k] for t, k, s in blue if not s)
         pot = (rt - bt) / 2
-        if (diff > 0 and pot < 0) or (diff < 0 and pot > 0):
-            pot = 0.0        # a win never lowers a rating and a loss never raises one
         delta = {}
         for side, tot, sgn in ((red, rt, 1), (blue, bt, -1)):
             for t, k, s in side:
@@ -979,10 +1034,14 @@ class Elo:
             self._union(keys[0], k)
         if m.get("id") is not None:
             self.log[(eid, m["id"])] = {k: (before[k], t["rating"]) for t, k, _ in red + blue}
+            self.detail[(eid, m["id"])] = {"win_prob": exp_red, "expected": exp_s, "result": s_red, "slope": slope}
 
     def run(self, events):
-        for ev, m in iter_matches(events):
-            self.play(m, event_weight(ev), ev["id"])
+        for ev in sorted(events, key=lambda e: (e["start"], str(e["id"]))):
+            w = event_weight(ev)
+            for m in sorted(ev["matches"], key=lambda x: x["key"]):
+                self.play(m, w, ev["id"])
+            self.end_event(ev)
 
     def results(self, min_matches=6):
         sizes = {}
@@ -1103,7 +1162,7 @@ def _solve(a, b):
     return x
 
 
-def _event_ccwm(ev):
+def _event_ccwm(ev, noise=None):
     """One event's OPR / DPR by least squares on alliance rows (qualification matches only, at least 4).
     -> {team: (opr, dpr, matches played)} or None."""
     ms = [m for m in ev["matches"] if not m["playoff"]]   # qualification only (no alliance-selection bias)
@@ -1136,6 +1195,8 @@ def _event_ccwm(ev):
     for i in range(n):
         ata[i][i] += CCWM_RIDGE
     opr, dpr = _solve(ata, rhs_o), _solve(ata, rhs_d)
+    if noise is not None:       # the scatter left after the fit = score noise: (sum of squares, degrees of freedom)
+        noise.append((sum((own - sum(opr[i] for i in cols)) ** 2 for cols, own, _ in rows), len(rows) - n))
     return {k: (opr[idx[k]], dpr[idx[k]], cnt) for k, cnt in played.items()}
 
 
@@ -1300,7 +1361,7 @@ def write_outputs(rows, out_dir):
 
 # ----------------------------- history + JSON publishing ------------------
 SCHEMA_VERSION = 1
-METHOD_VERSION = "2026.11.5"          # bump whenever a rating / value constant changes
+METHOD_VERSION = "2026.11.6"          # bump whenever a rating / value constant changes
 TEST_EVENT_PATTERN = re.compile(r"\b(test|tests|testing|demo|sandbox)\b", re.I)
 LIVE_HOURS_AFTER_END = 36
 TEAM_FIELDS = ["team", "name", "organization", "region", "grade", "value", "value_elo", "value_ts", "value_ccwm",
@@ -1350,6 +1411,7 @@ def build_history(events, seeds, by_event, info, ccwm_ev):
             elo.play(m, w, ev["id"])
             ts.play(m)
             played.update(k for k, _, _ in m["red"] + m["blue"])
+        elo.end_event(ev)
         for k, (o, d, cnt) in (ccwm_ev.get(ev["id"]) or {}).items():
             cur = cc.setdefault(k, [0.0, 0])
             cur[0] += (o - d) * cnt
@@ -1455,12 +1517,15 @@ def write_json(path, obj, force=False):
     return True
 
 
-def with_elo(eid, jms, elo_log):
+def with_elo(eid, jms, elo):
     """Add elo_before / elo_after / elo_delta to every team of every rated match (null when the match is not rated)."""
     out = []
     for m in jms:
-        lg = (elo_log or {}).get((eid, m["id"]))
+        lg = elo.log.get((eid, m["id"])) if elo else None
+        det = elo.detail.get((eid, m["id"])) if elo else None
         m2 = dict(m)
+        m2["elo"] = ({"win_prob_red": round(det["win_prob"], 3), "expected_red": round(det["expected"], 3),
+                      "result_red": round(det["result"], 3), "slope": round(det["slope"], 3)} if det else None)
         for color in ("red", "blue"):
             teams = []
             for x in m[color]["teams"]:
@@ -1472,7 +1537,7 @@ def with_elo(eid, jms, elo_log):
     return out
 
 
-def publish_json(a, rows, ws_rows, events, world, report, client, ccwm_ev, history, t_start, elo_log=None):
+def publish_json(a, rows, ws_rows, events, world, report, client, ccwm_ev, history, t_start, elo=None):
     """Write the v1 JSON files (meta, teams, solo, events, regions, events/{id}, teams/{code})."""
     out = a.json_out or os.path.join(a.out, "v1")
     now = iso_utc()
@@ -1487,7 +1552,7 @@ def publish_json(a, rows, ws_rows, events, world, report, client, ccwm_ev, histo
 
     for eid in list(world["event_matches"]):
         world["event_matches"][eid] = sorted(
-            with_elo(eid, world["event_matches"][eid], elo_log),
+            with_elo(eid, world["event_matches"][eid], elo),
             key=lambda m: (m["scheduled_est"], m["division"] or 0, PLAY_ORDER.get(m["round"] or 0, 9), m["instance"],
                            m["matchnum"]))
     tmatches = build_team_matches(world)
@@ -1603,6 +1668,12 @@ def publish_json(a, rows, ws_rows, events, world, report, client, ccwm_ev, histo
                 "matches": sum(len(e["matches"]) for e in events)},
         events_by_status={k: status.get(k, 0) for k in ("ok", "empty", "partial", "failed", "future", "pending", "notfound")},
         live_events=sum(1 for e in ev_list if e["live"]),
+        elo_calibration={"slope": round(elo.slope, 3) if elo else None, "prior": ELO_SLOPE_PRIOR,
+                         "prior_dof": ELO_SLOPE_PRIOR_DOF, "matches": len(elo.detail) if elo else 0,
+                         "score_noise_sd": round(elo.noise["sd"], 2) if elo and elo.noise else None,
+                         "typical_total": round(elo.noise["total"], 1) if elo and elo.noise else None,
+                         "evidence_dof": elo.noise["dof"] if elo and elo.noise else 0,
+                         "implied_slope": round(elo.noise["implied"], 3) if elo and elo.noise else None},
         incomplete=[{"id": e, "status": r["status"], "detail": r["detail"][:200]} for e, r in bad[:20]],
         constants={"value_weights": VALUE_WEIGHTS,
                    "elo": {"base": BASE_RATING, "k_max": K_MAX, "k_min": K_MIN, "k_decay_matches": K_DECAY_MATCHES,
@@ -1799,7 +1870,7 @@ def main():
     if not a.no_json:
         history = build_history(events, seeds, world["by_event"], world["info"], ccwm_ev)
         jdir, n_teams, n_ev_files, n_events, n_written = publish_json(a, rows, ws_rows, events, world, report, client, ccwm_ev,
-                                                            history, t_start, elo.log)
+                                                            history, t_start, elo)
         print(f"JSON: {jdir}  (meta, teams, solo, events, regions + {n_ev_files} event files + {n_teams} team files; "
               f"{n_events} events listed, rankings {'loaded' if world['rankings_ok'] else 'unavailable'}); "
               f"{n_written} files changed\n")
