@@ -2,12 +2,12 @@ name: Update RECF Scout data
 
 on:
   schedule:
-    - cron: "6,16,26,36,46,56 * * * *"
+    - cron: "3,13,23,33,43,53 * * * *"
 
   workflow_dispatch:
     inputs:
       reset_cache:
-        description: "Ignore saved API cache and refetch everything (slow; may take several runs)"
+        description: "Ignore saved API cache and refetch everything"
         type: boolean
         default: false
 
