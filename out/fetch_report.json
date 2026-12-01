@@ -1601,6 +1601,12 @@
   "matches": 0,
   "detail": ""
  },
+ "1275": {
+  "status": "future",
+  "name": "8th Brigade Army JROTC Robotics Championship",
+  "matches": 0,
+  "detail": ""
+ },
  "666": {
   "status": "future",
   "name": "2027 Mountaineer Achieve Competition - Middle School",
@@ -1784,6 +1790,12 @@
  "1225": {
   "status": "future",
   "name": "OSCS Winter Pinnacle Tournament",
+  "matches": 0,
+  "detail": ""
+ },
+ "1281": {
+  "status": "future",
+  "name": "Sun City Robotics Invitational",
   "matches": 0,
   "detail": ""
  },
@@ -2009,12 +2021,6 @@
   "matches": 0,
   "detail": ""
  },
- "242": {
-  "status": "future",
-  "name": "TX 5th BDE JROTC Robotics Championship",
-  "matches": 0,
-  "detail": ""
- },
  "265": {
   "status": "future",
   "name": "Randolph VT Robotics Tournament. ",
@@ -2162,6 +2168,12 @@
  "1228": {
   "status": "future",
   "name": "Clash in the Concho",
+  "matches": 0,
+  "detail": ""
+ },
+ "1272": {
+  "status": "future",
+  "name": "HTX Be Someone ",
   "matches": 0,
   "detail": ""
  },
@@ -2327,6 +2339,12 @@
   "matches": 0,
   "detail": ""
  },
+ "242": {
+  "status": "future",
+  "name": "2027 5th Brigade Army JROTC Robotics Championship",
+  "matches": 0,
+  "detail": ""
+ },
  "271": {
   "status": "future",
   "name": "ROM12 @ Purdue Polytechnic High School Last Chance Qualifying Tournament",
@@ -2414,6 +2432,12 @@
  "1258": {
   "status": "future",
   "name": "Harvey School RECF Qualifier",
+  "matches": 0,
+  "detail": ""
+ },
+ "1279": {
+  "status": "future",
+  "name": "Texas Robot Brawl Qualifier",
   "matches": 0,
   "detail": ""
  },
@@ -2618,6 +2642,12 @@
  "1264": {
   "status": "future",
   "name": "DMV RISE Conference Championship - Middle School",
+  "matches": 0,
+  "detail": ""
+ },
+ "1283": {
+  "status": "future",
+  "name": "2027 RECF ACHIEVE Massachusetts State Championship - Middle School",
   "matches": 0,
   "detail": ""
  },
