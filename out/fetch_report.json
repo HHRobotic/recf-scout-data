@@ -378,9 +378,9 @@
   "detail": ""
  },
  "328": {
-  "status": "empty",
+  "status": "ok",
   "name": "MARG River Region Pinnacle Middle/High School Tournament",
-  "matches": 0,
+  "matches": 28,
   "detail": ""
  },
  "415": {
@@ -482,7 +482,7 @@
  "902": {
   "status": "ok",
   "name": "Fox Valley RECF Achieve League",
-  "matches": 9,
+  "matches": 8,
   "detail": ""
  },
  "181": {
