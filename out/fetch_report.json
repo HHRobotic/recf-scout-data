@@ -1955,12 +1955,6 @@
   "matches": 0,
   "detail": ""
  },
- "1231": {
-  "status": "future",
-  "name": "Tech Titans Robotic Competition",
-  "matches": 0,
-  "detail": ""
- },
  "1232": {
   "status": "future",
   "name": "Applied Tech Winter Classic",
@@ -2168,6 +2162,12 @@
  "1228": {
   "status": "future",
   "name": "Clash in the Concho",
+  "matches": 0,
+  "detail": ""
+ },
+ "1231": {
+  "status": "future",
+  "name": "Tech Titans Robotic Competition",
   "matches": 0,
   "detail": ""
  },
