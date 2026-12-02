@@ -7,7 +7,8 @@ ratings.csv. See the design notes below for how fairness across regions is handl
 
 Usage
   python recf_elo.py                         # fetch everything, write ./out/ratings.csv
-  python recf_elo.py --no-skills-seed        # skip solo-skills seeding (on by default)
+  python recf_elo.py --solo-prior            # optional: new teams start from a prior based on their OWN solo score (off by default)
+  python recf_elo.py --seed-check            # tests whether that prior would predict matches better (prints; writes out/seed_check.json)
   python recf_elo.py --no-playoffs           # qualification matches only (playoffs on by default)
   python recf_elo.py --skip-surrogates       # surrogate/asterisk appearances don't update ratings
   python recf_elo.py --event-ids ids.txt     # skip discovery, use these event IDs
@@ -20,7 +21,7 @@ score with fixed curves (a team's value depends only on its own stats). See the 
 
 Also computed (same matches, same order):
   * TrueSkill (built in, no packages needed): mu, sigma, and a conservative rating mu - 3*sigma.
-    Win/loss only; surrogate appearances count. Seeded from skills (default).
+    Win/loss only; surrogate appearances count. Pure by default (mu 25); --solo-prior starts it from the same own-score prior.
   * Average OPR / DPR / CCWM, solved per event by least squares on alliance rows, then averaged across
     events weighted by matches played. OPR: alliance score = sum of its teams' OPRs. DPR: the same
     regression on the OPPONENTS' score (lower = opponents score less against you). CCWM = OPR - DPR
@@ -41,8 +42,10 @@ Design (each point is one simple rule)
   3. K decays with experience: 40 (rookie) -> 16 (30+ matches).
   4. Surrogate ("sitting"/asterisk) appearances count like any other match (--skip-surrogates to disable).
   5. Event weight on K: scrimmage/workshop 0.5, signature/championship 1.25, playoffs x0.75.
-  6. Optional skills seed: solo skills use the same scoring everywhere, so they anchor
-     regions that never play each other.
+  6. Elo and TrueSkill are PURE alliance-match ratings: every team starts at 1500 (TrueSkill mu 25), so a rating means
+     "how the team performs in matches" and a team's history never changes when other teams post solo scores.
+     Optional --solo-prior: a new team starts from a small prior (+/-80) built ONLY from its own best solo score known
+     before its first match, never from other teams' scores. --seed-check measures whether that helps on real data.
   7. Connected components: ratings are only comparable inside a component; flagged in output.
   8. Ranking uses a confidence-shrunk rating so tiny samples can't top the list.
   9. Deterministic order (event date, id, schedule) and per-match change clamped to +/-32.
@@ -79,15 +82,14 @@ ELO_SLOPE_MIN, ELO_SLOPE_MAX = 0.35, 1.0
 WIN_FLOOR = 0.30          # a win scores 0.5 + 0.5*(0.30 + 0.70*margin) >= 0.65
 MAX_DELTA = 32.0          # clamp on any single-match rating change
 SHRINK_N = 12             # confidence = n / (n + SHRINK_N)
-SEED_SCALE = 80.0         # rating points per skills z-score
-SEED_CLAMP = 2.5
+SOLO_PRIOR_SPAN = 80.0    # optional solo prior: at most +/- this many rating points (absolute mapping of a team's OWN score)
 QUAL_ROUND = 2            # RobotEvents/VEX convention: 1 practice, 2 qual, 3 QF, 4 SF, 5 F, 6 R16
 PLAYOFF_ROUNDS = {3, 4, 5, 6}
 PLAYOFF_WEIGHT = 0.75
 TS_MU, TS_SIGMA = 25.0, 25.0 / 3
 TS_BETA, TS_TAU = TS_SIGMA / 2, TS_SIGMA / 100
 TS_DRAW_P = 0.05          # TrueSkill: chance of a tie (ties are rare in Achieve)
-TS_SEED_SCALE = 4.0       # TrueSkill mu shift per skills z-score (sigma0 = 8.33)
+TS_SEED_SCALE = 4.0       # TrueSkill mu shift for a prior of SOLO_PRIOR_SPAN rating points (sigma0 = 8.33)
 CCWM_RIDGE = 1e-4         # tiny regularisation so disconnected/sparse events still solve (matches numpy lstsq to ~0.002)
 API_DEFAULT = "https://api.recf.org/api/v2"
 LISTING_URL = "https://recfevents.org/Events/ApprovedEvents?programTypeId={pt}&view=past&page={page}"
@@ -887,15 +889,35 @@ def k_factor(n):
     return K_MIN + (K_MAX - K_MIN) * max(0.0, 1.0 - n / K_DECAY_MATCHES)
 
 
+def prior_from_score(score):
+    """Optional solo prior: a FIXED, absolute mapping of one team's own best solo score (never other teams' scores)
+    to a starting rating within +/- SOLO_PRIOR_SPAN of 1500."""
+    return BASE_RATING + SOLO_PRIOR_SPAN * (2 * _curve(score, SOLO_CENTER, SOLO_SCALE) / 100 - 1)
+
+
 def build_seeds(skills):
-    totals = {t: s["driver"] + s["programming"] for t, s in skills.items()}
-    vals = [v for v in totals.values() if v > 0]
-    if len(vals) < 5:
-        return {}
-    mu = sum(vals) / len(vals)
-    sd = math.sqrt(sum((v - mu) ** 2 for v in vals) / len(vals)) or 1.0
-    return {t: BASE_RATING + SEED_SCALE * max(-SEED_CLAMP, min(SEED_CLAMP, (v - mu) / sd))
-            for t, v in totals.items() if v > 0}
+    """Static priors {team: rating} from each team's own best solo totals (used by the synthetic demo)."""
+    return {t: prior_from_score(s["driver"] + s["programming"]) for t, s in skills.items()
+            if s["driver"] + s["programming"] > 0}
+
+
+class SeedBook:
+    """Solo priors that respect time: the prior for a team is built only from solo results of events that started
+    BEFORE the event in which the team is first rated, so published history never changes when later scores arrive."""
+
+    def __init__(self, by_event, info):
+        self.rows = {}
+        for eid, tdict in by_event.items():
+            key = (info.get(eid, {}).get("start", ""), str(eid))
+            for code, s in tdict.items():
+                self.rows.setdefault(code, []).append((key, s["driver"], s["programming"]))
+
+    def seed(self, code, now_key):
+        d = p = 0
+        for key, drv, prog in self.rows.get(code, ()):
+            if key < now_key:
+                d, p = max(d, drv), max(p, prog)
+        return prior_from_score(d + p) if d + p > 0 else None
 
 
 @functools.lru_cache(maxsize=1024)
@@ -931,8 +953,9 @@ def iter_matches(events):
 
 
 class Elo:
-    def __init__(self, seeds=None):
+    def __init__(self, seeds=None, seedbook=None):
         self.seeds = seeds or {}
+        self.seedbook, self.now_key = seedbook, None    # now_key: (start, id) of the event being played
         self.teams = {}
         self.parent = {}
         self.log = {}          # (event id, match id) -> {team: (rating before, rating after)}
@@ -965,7 +988,9 @@ class Elo:
     def team(self, key, name=""):
         t = self.teams.get(key)
         if t is None:
-            r = self.seeds.get(key, BASE_RATING)
+            r = self.seedbook.seed(key, self.now_key) if self.seedbook is not None and self.now_key is not None else None
+            if r is None:
+                r = self.seeds.get(key, BASE_RATING)
             t = self.teams[key] = {"rating": r, "seed": r, "n": 0, "w": 0, "l": 0, "t": 0,
                                    "events": set(), "name": ""}
             self.parent[key] = key
@@ -1038,6 +1063,7 @@ class Elo:
 
     def run(self, events):
         for ev in sorted(events, key=lambda e: (e["start"], str(e["id"]))):
+            self.now_key = (ev["start"], str(ev["id"]))
             w = event_weight(ev)
             for m in sorted(ev["matches"], key=lambda x: x["key"]):
                 self.play(m, w, ev["id"])
@@ -1110,12 +1136,15 @@ def ts_update(red, blue, outcome):
 class TS:
     """TrueSkill ratings, fed one match at a time (so snapshots can be taken between events)."""
 
-    def __init__(self, seeds=None):
-        self.seeds, self.r = seeds or {}, {}
+    def __init__(self, seeds=None, seedbook=None):
+        self.seeds, self.r, self.seedbook, self.now_key = seeds or {}, {}, seedbook, None
 
     def get(self, k):
         if k not in self.r:
-            mu = TS_MU + TS_SEED_SCALE * (self.seeds[k] - BASE_RATING) / SEED_SCALE if k in self.seeds else TS_MU
+            seed = self.seedbook.seed(k, self.now_key) if self.seedbook is not None and self.now_key is not None else None
+            if seed is None:
+                seed = self.seeds.get(k)
+            mu = TS_MU + TS_SEED_SCALE * (seed - BASE_RATING) / SOLO_PRIOR_SPAN if seed is not None else TS_MU
             self.r[k] = [mu, TS_SIGMA]
         return self.r[k]
 
@@ -1132,11 +1161,13 @@ class TS:
         return {k: {"mu": mu, "sigma": sg, "ts_rating": mu - 3 * sg} for k, (mu, sg) in self.r.items()}
 
 
-def run_trueskill(events, seeds=None):
+def run_trueskill(events, seeds=None, seedbook=None):
     """-> {team: {"mu","sigma","ts_rating"}}; ts_rating = mu - 3*sigma (conservative)."""
-    ts = TS(seeds)
-    for _, m in iter_matches(events):
-        ts.play(m)
+    ts = TS(seeds, seedbook)
+    for ev in sorted(events, key=lambda e: (e["start"], str(e["id"]))):
+        ts.now_key = (ev["start"], str(ev["id"]))
+        for m in sorted(ev["matches"], key=lambda x: x["key"]):
+            ts.play(m)
     return ts.out()
 
 
@@ -1345,6 +1376,70 @@ def cache_awards(client, eids, a):
             misses, got = 0, got + 1
 
 
+SEED_CHECK_COLD = 10      # a team's first matches: where a prior matters most
+
+
+def _prediction_scores(events, make):
+    """Run the rating and score its win probabilities on the matches it then watched: (log-loss, favourite wins,
+    matches) for all matches and for 'cold' ones (a team in the match has played fewer than SEED_CHECK_COLD)."""
+    elo = make()
+    elo.run(events)
+    seen, tot, cold = Counter(), [0.0, 0, 0, 0], [0.0, 0, 0, 0]   # loss sum, matches, favourite wins, matches with a favourite
+    for ev in sorted(events, key=lambda e: (e["start"], str(e["id"]))):
+        for m in sorted(ev["matches"], key=lambda x: x["key"]):
+            d = elo.detail.get((ev["id"], m.get("id")))
+            keys = [k for k, _, _ in m["red"] + m["blue"]]
+            if d is not None and m["rs"] != m["bs"]:
+                # every decisive match counts for BOTH versions (a pure rating predicts a team's first match at exactly
+                # 50/50, which scores ln 2; skipping those would flatter the pure rating)
+                p = d["win_prob"] if m["rs"] > m["bs"] else 1 - d["win_prob"]
+                for b in [tot] + ([cold] if any(seen[k] < SEED_CHECK_COLD for k in keys) else []):
+                    b[0] += -math.log(min(max(p, 1e-9), 1.0))
+                    b[1] += 1
+                    if abs(d["win_prob"] - 0.5) > 1e-9:
+                        b[2] += p > 0.5
+                        b[3] += 1
+            for k in keys:
+                seen[k] += 1
+
+    def fin(b):
+        return (b[0] / b[1], b[2] / b[3] if b[3] else None, b[1]) if b[1] else (None, None, 0)
+    return fin(tot), fin(cold), elo
+
+
+def seed_check(events, world, out_dir):
+    """Does a team's solo score help predict its alliance matches? Compares pure ratings with ratings that start from the
+    solo prior, scoring only matches the ratings had not seen yet. Prints a verdict and writes seed_check.json."""
+    book = SeedBook(world["by_event"], world["info"])
+    pure_all, pure_cold, pure = _prediction_scores(events, lambda: Elo())
+    prior_all, prior_cold, _ = _prediction_scores(events, lambda: Elo(seedbook=book))
+    best, xs, ys = best_skills(world["by_event"]), [], []
+    rows, _ = pure.results(SEED_CHECK_COLD)
+    for r in rows:
+        s = best.get(r["team"])
+        if r["ranked"] and r["main_component"] and s and s["driver"] + s["programming"] > 0:
+            xs.append(s["driver"] + s["programming"])
+            ys.append(r["rating"])
+    rho = spearman(xs, ys) if len(xs) >= 10 else None
+    gain = pure_all[0] - prior_all[0] if pure_all[0] is not None and prior_all[0] is not None else None
+    helps = gain is not None and gain >= 0.003 and rho is not None and rho >= 0.3
+    fmt = lambda s: ("n/a" if s[0] is None else
+                     f"log-loss {s[0]:.4f}, favourite wins " + ("n/a" if s[1] is None else f"{100 * s[1]:.1f}%") + f", {s[2]} matches")
+    print("Seed check: does a team's own solo score help predict its alliance matches?")
+    print(f"  solo score vs pure match rating, main pool, teams with >= {SEED_CHECK_COLD} matches: "
+          + (f"Spearman {rho:.2f} over {len(xs)} teams" if rho is not None else f"too few teams ({len(xs)})"))
+    print(f"  all matches        pure: {fmt(pure_all)}\n                     prior: {fmt(prior_all)}")
+    print(f"  early matches      pure: {fmt(pure_cold)}\n                     prior: {fmt(prior_cold)}")
+    print("  verdict: " + ("the solo prior predicts matches better: consider running with --solo-prior"
+                           if helps else "no clear gain: keep ratings pure (the default)") + "\n")
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, "seed_check.json"), "w", encoding="utf-8") as f:
+        json.dump({"spearman_solo_vs_pure_rating": rho, "teams": len(xs), "all_matches": {"pure": pure_all, "prior": prior_all},
+                   "early_matches": {"pure": pure_cold, "prior": prior_cold}, "log_loss_gain": gain,
+                   "recommend_solo_prior": bool(helps)}, f, indent=1)
+    return helps
+
+
 def write_outputs(rows, out_dir):
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, "ratings.csv")
@@ -1361,7 +1456,7 @@ def write_outputs(rows, out_dir):
 
 # ----------------------------- history + JSON publishing ------------------
 SCHEMA_VERSION = 1
-METHOD_VERSION = "2026.11.6"          # bump whenever a rating / value constant changes
+METHOD_VERSION = "2026.11.7"          # bump whenever a rating / value constant changes
 TEST_EVENT_PATTERN = re.compile(r"\b(test|tests|testing|demo|sandbox)\b", re.I)
 LIVE_HOURS_AFTER_END = 36
 TEAM_FIELDS = ["team", "name", "organization", "region", "grade", "value", "value_elo", "value_ts", "value_ccwm",
@@ -1395,10 +1490,10 @@ def _null(v):
     return None if v in ("", None) else v
 
 
-def build_history(events, seeds, by_event, info, ccwm_ev):
+def build_history(events, seedbook, by_event, info, ccwm_ev):
     """Each team's state after every event it played, in date order (rating, TrueSkill, CCWM and solo score
     to date, and the overall value computed from those). -> {team: [entry, ...]}"""
-    elo, ts = Elo(seeds), TS(seeds)
+    elo, ts = Elo(seedbook=seedbook), TS(seedbook=seedbook)
     solo = {}
     for eid, tdict in by_event.items():
         st = info.get(eid, {}).get("start", "")
@@ -1407,6 +1502,7 @@ def build_history(events, seeds, by_event, info, ccwm_ev):
     cc, hist = {}, {}
     for ev in sorted(events, key=lambda e: (e["start"], str(e["id"]))):
         w, played = event_weight(ev), set()
+        elo.now_key = ts.now_key = (ev["start"], str(ev["id"]))
         for m in sorted(ev["matches"], key=lambda x: x["key"]):
             elo.play(m, w, ev["id"])
             ts.play(m)
@@ -1683,7 +1779,7 @@ def publish_json(a, rows, ws_rows, events, world, report, client, ccwm_ev, histo
                    "curves": {"elo": [ELO_CENTER, ELO_SCALE], "ts": [TS_CENTER, TS_SCALE],
                               "ccwm": [CCWM_CENTER, CCWM_SCALE], "solo": [SOLO_CENTER, SOLO_SCALE]},
                    "min_matches_ranked": a.min_matches, "include_playoffs": a.include_playoffs,
-                   "skills_seed": a.skills_seed},
+                   "solo_prior": a.solo_prior},
         source={"api": "degraded" if bad else "ok", "last_event_list_at": None if a.event_ids else now}), force=a.heartbeat)
     return out, len(teams), n_events, len(ev_list), written[0]
 
@@ -1761,7 +1857,7 @@ def run_demo():
     events, skills, truth, region = make_demo()
     print(f"Synthetic league: {len(truth)} teams, {len(events)} events, "
           f"{sum(len(e['matches']) for e in events)} matches (South region never plays the others)\n")
-    for label, seeds in (("no skills seed", {}), ("skills seed", build_seeds(skills))):
+    for label, seeds in (("pure Elo", {}), ("own-score prior", build_seeds(skills))):
         elo = Elo(seeds)
         elo.run(events)
         rows, sizes = elo.results(min_matches=1)
@@ -1808,13 +1904,18 @@ def main():
     ap.add_argument("--max-pages", type=int, default=60)
     ap.add_argument("--no-playoffs", dest="include_playoffs", action="store_false",
                     help="qualification matches only (default: playoffs included, Elo weight 0.75)")
-    ap.add_argument("--no-skills-seed", dest="skills_seed", action="store_false",
-                    help="don't seed starting ratings from solo skills (default: seeded)")
+    ap.add_argument("--solo-prior", dest="solo_prior", action="store_true",
+                    help="start new teams from a small prior based on their OWN best solo score known before their "
+                         "first match (default: off = pure alliance-match ratings)")
+    ap.add_argument("--seed-check", action="store_true",
+                    help="report whether the solo prior would improve match prediction on this data "
+                         "(prints; writes <out>/seed_check.json)")
     ap.add_argument("--skip-surrogates", action="store_true",
                     help="don't update ratings for surrogate (asterisk) appearances (default: they count)")
     ap.add_argument("--include-playoffs", dest="include_playoffs", action="store_true", help=argparse.SUPPRESS)
-    ap.add_argument("--skills-seed", dest="skills_seed", action="store_true", help=argparse.SUPPRESS)
-    ap.set_defaults(include_playoffs=True, skills_seed=True)
+    ap.add_argument("--skills-seed", dest="solo_prior", action="store_true", help=argparse.SUPPRESS)       # old name
+    ap.add_argument("--no-skills-seed", dest="solo_prior", action="store_false", help=argparse.SUPPRESS)  # old name
+    ap.set_defaults(include_playoffs=True, solo_prior=False)
     ap.add_argument("--min-matches", type=int, default=5,
                     help="matches needed to be ranked (a qualifier has at least 5 per team)")
     ap.add_argument("--region-group", action="append", default=[], metavar="'A / B'",
@@ -1857,18 +1958,20 @@ def main():
           f" ({graded} with grade level{'' if world['teams_ok'] else '; team lists unavailable'})\n")
     if not events:
         sys.exit("No events with scored matches were loaded (solo_scores.csv was still written).")
-    seeds = build_seeds(best_skills(world["by_event"])) if a.skills_seed else {}
-    elo = Elo(seeds)
+    seedbook = SeedBook(world["by_event"], world["info"]) if a.solo_prior else None
+    elo = Elo(seedbook=seedbook)
     elo.run(events)
     rows, sizes = elo.results(a.min_matches)
-    ts = run_trueskill(events, seeds)
+    ts = run_trueskill(events, seedbook=seedbook)
     ccwm_ev = {}
     add_extras(rows, ts, run_ccwm(events, ccwm_ev))
     add_profile(rows, world["meta"], team_regions_from_matches(events, world["info"]), ws_rows)
     add_value(rows)
     path = write_outputs(rows, a.out)
+    if a.seed_check:
+        seed_check(events, world, a.out)
     if not a.no_json:
-        history = build_history(events, seeds, world["by_event"], world["info"], ccwm_ev)
+        history = build_history(events, seedbook, world["by_event"], world["info"], ccwm_ev)
         jdir, n_teams, n_ev_files, n_events, n_written = publish_json(a, rows, ws_rows, events, world, report, client, ccwm_ev,
                                                             history, t_start, elo)
         print(f"JSON: {jdir}  (meta, teams, solo, events, regions + {n_ev_files} event files + {n_teams} team files; "
