@@ -488,7 +488,7 @@
  "698": {
   "status": "ok",
   "name": "GPS LEAGUE RECF",
-  "matches": 18,
+  "matches": 25,
   "detail": ""
  },
  "556": {
@@ -1346,6 +1346,12 @@
  "1053": {
   "status": "future",
   "name": "Canceled RECF Solo Remote Matches - Robotics Tournament (Dec 17) Canceled",
+  "matches": 0,
+  "detail": ""
+ },
+ "1303": {
+  "status": "future",
+  "name": "SIMC-PG EMBODIED INTELLIGENCE FINNAL",
   "matches": 0,
   "detail": ""
  },
