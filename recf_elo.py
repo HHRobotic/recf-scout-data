@@ -26,7 +26,8 @@ Also computed (same matches, same order):
     events weighted by matches played. OPR: alliance score = sum of its teams' OPRs. DPR: the same
     regression on the OPPONENTS' score (lower = opponents score less against you). CCWM = OPR - DPR
     (contribution to winning margin). Qualification matches only (playoff partners are fixed pairs a
-    regression can't separate); surrogate appearances count. These are relative to each event's field,
+    regression can't separate); surrogate appearances count. Each team's effect is shrunk toward the event average
+    (ridge) and a team needs 4 matches in an event for that event to count. These are relative to each event's field,
     so they ignore opponent strength across events.
 
 Re-running is safe: finished events/divisions are read from ./cache; only missing, failed or stale
@@ -90,7 +91,10 @@ TS_MU, TS_SIGMA = 25.0, 25.0 / 3
 TS_BETA, TS_TAU = TS_SIGMA / 2, TS_SIGMA / 100
 TS_DRAW_P = 0.05          # TrueSkill: chance of a tie (ties are rare in Achieve)
 TS_SEED_SCALE = 4.0       # TrueSkill mu shift for a prior of SOLO_PRIOR_SPAN rating points (sigma0 = 8.33)
-CCWM_RIDGE = 1e-4         # tiny regularisation so disconnected/sparse events still solve (matches numpy lstsq to ~0.002)
+CCWM_RIDGE = 1.0          # OPR/DPR/CCWM: each team's effect is shrunk toward the event average (a team seen in few matches
+                          # cannot be told apart from average). Without this, 2-3 matches per team gave values like -133.
+CCWM_MIN_MATCHES = 4      # a team needs this many matches in an event for that event to count towards its CCWM
+NOISE_RIDGE = 1e-4        # (almost) unshrunk fit, used only to measure score noise
 API_DEFAULT = "https://api.recf.org/api/v2"
 LISTING_URL = "https://recfevents.org/Events/ApprovedEvents?programTypeId={pt}&view=past&page={page}"
 
@@ -1194,8 +1198,10 @@ def _solve(a, b):
 
 
 def _event_ccwm(ev, noise=None):
-    """One event's OPR / DPR by least squares on alliance rows (qualification matches only, at least 4).
-    -> {team: (opr, dpr, matches played)} or None."""
+    """One event's OPR / DPR by RIDGE least squares on alliance rows (qualification matches only, at least 4).
+    Each team's effect is shrunk toward the event average, a team needs CCWM_MIN_MATCHES matches in the event to be
+    reported, and OPR / DPR are kept inside the range of scores actually seen, so no estimate can leave what is
+    physically possible. -> {team: (opr, dpr, matches played)} or None."""
     ms = [m for m in ev["matches"] if not m["playoff"]]   # qualification only (no alliance-selection bias)
     if len(ms) < 4:
         return None
@@ -1215,20 +1221,30 @@ def _event_ccwm(ev, noise=None):
             if not s:
                 played[k] = played.get(k, 0) + 1
     n = len(idx)
+    ybar = sum(own for _, own, _ in rows) / len(rows)                  # average alliance score of the event
+    kbar = sum(len(cols) for cols, _, _ in rows) / len(rows)           # average alliance size
+    top = max(max(own, opp) for _, own, opp in rows)
     ata = [[0.0] * n for _ in range(n)]
-    rhs_o, rhs_d = [0.0] * n, [0.0] * n
+    rhs_o, rhs_d, raw_o = [0.0] * n, [0.0] * n, [0.0] * n
     for cols, own, opp in rows:
         for i in cols:
-            rhs_o[i] += own
-            rhs_d[i] += opp
+            rhs_o[i] += own - ybar
+            rhs_d[i] += opp - ybar
+            raw_o[i] += own
             for j in cols:
                 ata[i][j] += 1.0
+    if noise is not None:       # the scatter left after an (almost) unshrunk fit = score noise
+        fit = _solve([[v + (NOISE_RIDGE if i == j else 0.0) for j, v in enumerate(row)] for i, row in enumerate(ata)], raw_o)
+        noise.append((sum((own - sum(fit[i] for i in cols)) ** 2 for cols, own, _ in rows), len(rows) - n))
     for i in range(n):
         ata[i][i] += CCWM_RIDGE
-    opr, dpr = _solve(ata, rhs_o), _solve(ata, rhs_d)
-    if noise is not None:       # the scatter left after the fit = score noise: (sum of squares, degrees of freedom)
-        noise.append((sum((own - sum(opr[i] for i in cols)) ** 2 for cols, own, _ in rows), len(rows) - n))
-    return {k: (opr[idx[k]], dpr[idx[k]], cnt) for k, cnt in played.items()}
+    xo, xd = _solve(ata, rhs_o), _solve(ata, rhs_d)
+    base = ybar / kbar          # what an average team contributes; the ridge shrinks effects toward it
+    out = {}
+    for k, cnt in played.items():
+        if cnt >= CCWM_MIN_MATCHES:
+            out[k] = (min(max(xo[idx[k]] + base, 0.0), top), min(max(xd[idx[k]] + base, 0.0), top), cnt)
+    return out
 
 
 def run_ccwm(events, per_event=None):
@@ -1266,6 +1282,7 @@ def add_extras(rows, ts, ccwm):
         r["opr_avg"] = round(c["opr_avg"], 2) if c else ""
         r["dpr_avg"] = round(c["dpr_avg"], 2) if c else ""
         r["ccwm_events"] = c["ccwm_events"] if c else ""
+        r["ccwm_matches"] = c["ccwm_matches"] if c else ""
     for col, rank_col in (("ts_rating", "ts_rank"), ("ccwm_avg", "ccwm_rank")):
         ranked = sorted((r for r in rows if r["ranked"] and r[col] != ""), key=lambda r: -r[col])
         for i, r in enumerate(ranked, 1):
@@ -1309,9 +1326,9 @@ def add_profile(rows, meta, match_regions, ws_rows):
 #   curve = 100 / (1 + exp(-(x - center) / scale))
 # Elo and TrueSkill both measure match results (two models), so together they carry 55%.
 VALUE_WEIGHTS = {"elo": 30, "ts": 25, "ccwm": 15, "solo": 30}
-ELO_CENTER, ELO_SCALE = 1500.0, 87.0      # adj_rating: 1500 -> 50, 1700 -> ~91, 1300 -> ~9
-TS_CENTER, TS_SCALE = 12.0, 5.0           # ts_rating (mu - 3 sigma): 0 -> ~8, 12 -> 50, 22 -> ~88
-CCWM_CENTER, CCWM_SCALE = 0.0, 15.0       # ccwm_avg (points of margin): +30 -> ~88
+ELO_CENTER, ELO_SCALE = 1500.0, 60.0      # adj_rating: 1500 -> 50, 1575 -> ~78, 1675 (a dominant team) -> ~95, 1400 -> ~16
+TS_CENTER, TS_SCALE = 12.0, 7.0           # ts_rating (mu - 3 sigma): 12 (an average team) -> 50, 22 -> ~81, 32 (dominant) -> ~95
+CCWM_CENTER, CCWM_SCALE = 0.0, 25.0       # ccwm_avg (points of margin): +20 -> ~69, +55 (dominant) -> ~90
 CCWM_SHRINK_N = 12                        # CCWM pulled toward 50 when few matches: n / (n + 12)
 SOLO_CENTER, SOLO_SCALE = 45.0, 20.0      # solo score (best driving + coding at one event): 76 -> ~82, 104 -> ~95
 
@@ -1324,7 +1341,7 @@ def _num(v):
     return None if v in ("", None) else float(v)
 
 
-def team_value(adj_rating, ts_rating, ccwm_avg, matches, solo_score):
+def team_value(adj_rating, ts_rating, ccwm_avg, matches, solo_score, ccwm_matches=None):
     """Overall 0-100 whole number from the team's own displayed stats. A missing stat (None) is left out and the
     remaining weights are rescaled. -> (value, {part: 0-100 score})"""
     parts = {}
@@ -1333,7 +1350,8 @@ def team_value(adj_rating, ts_rating, ccwm_avg, matches, solo_score):
     if ts_rating is not None:
         parts["ts"] = _curve(ts_rating, TS_CENTER, TS_SCALE)
     if ccwm_avg is not None:
-        conf = (matches or 0) / ((matches or 0) + CCWM_SHRINK_N)
+        n = ccwm_matches if ccwm_matches is not None else (matches or 0)     # evidence = matches that produced the CCWM
+        conf = n / (n + CCWM_SHRINK_N)
         parts["ccwm"] = 50.0 + conf * (_curve(ccwm_avg, CCWM_CENTER, CCWM_SCALE) - 50.0)
     if solo_score is not None:
         parts["solo"] = _curve(solo_score, SOLO_CENTER, SOLO_SCALE)
@@ -1348,7 +1366,7 @@ def add_value(rows):
     the same value."""
     for r in rows:
         value, parts = team_value(_num(r.get("adj_rating")), _num(r.get("ts_rating")), _num(r.get("ccwm_avg")),
-                                  _num(r.get("matches")), _num(r.get("score")))
+                                  _num(r.get("matches")), _num(r.get("score")), _num(r.get("ccwm_matches")))
         r["value"] = value if value is not None else ""
         for k in ("elo", "ts", "ccwm", "solo"):
             r[f"value_{k}"] = int(parts[k] + 0.5) if k in parts else ""
@@ -1440,12 +1458,30 @@ def seed_check(events, world, out_dir):
     return helps
 
 
+def value_report(rows):
+    """Print how the 0-100 value is spread, so saturating curves are easy to spot."""
+    vals = sorted(r["value"] for r in rows if r["value"] != "")
+    if not vals:
+        return
+    q = lambda p: vals[min(len(vals) - 1, int(p * (len(vals) - 1) + 0.5))]
+    print(f"Value (0-100) over {len(vals)} teams: min {vals[0]}, p10 {q(.10)}, p25 {q(.25)}, median {q(.50)}, "
+          f"p75 {q(.75)}, p90 {q(.90)}, max {vals[-1]}")
+    ends = []
+    for k in ("elo", "ts", "ccwm", "solo"):
+        xs = [r[f"value_{k}"] for r in rows if r[f"value_{k}"] != ""]
+        if xs:
+            ends.append(f"{k} {100 * sum(1 for x in xs if x <= 3 or x >= 97) / len(xs):.1f}%")
+    print("  share of teams at the ends (<=3 or >=97) per part (high = that curve is saturating): " + ", ".join(ends))
+    odd = sum(1 for r in rows if r["ccwm_avg"] != "" and abs(r["ccwm_avg"]) > 80)
+    print(f"  teams with |CCWM| > 80 (should be none): {odd}\n")
+
+
 def write_outputs(rows, out_dir):
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, "ratings.csv")
     cols = ["rank", "team", "name", "region", "grade", "value", "rating", "adj_rating", "matches", "wins", "losses", "ties",
             "events", "seed", "component", "main_component",
-            "ts_rank", "ts_rating", "ts_mu", "ts_sigma", "ccwm_rank", "ccwm_avg", "opr_avg", "dpr_avg", "ccwm_events",
+            "ts_rank", "ts_rating", "ts_mu", "ts_sigma", "ccwm_rank", "ccwm_avg", "opr_avg", "dpr_avg", "ccwm_events", "ccwm_matches",
             "score", "coding", "driving", "value_elo", "value_ts", "value_ccwm", "value_solo"]
     with open(path, "w", newline="", encoding="utf-8-sig") as f:  # BOM so Excel reads names correctly
         w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
@@ -1456,13 +1492,13 @@ def write_outputs(rows, out_dir):
 
 # ----------------------------- history + JSON publishing ------------------
 SCHEMA_VERSION = 1
-METHOD_VERSION = "2026.11.7"          # bump whenever a rating / value constant changes
+METHOD_VERSION = "2026.11.8"          # bump whenever a rating / value constant changes
 TEST_EVENT_PATTERN = re.compile(r"\b(test|tests|testing|demo|sandbox)\b", re.I)
 LIVE_HOURS_AFTER_END = 36
 TEAM_FIELDS = ["team", "name", "organization", "region", "grade", "value", "value_elo", "value_ts", "value_ccwm",
                "value_solo", "rank", "rating", "adj_rating", "matches", "wins", "losses", "ties", "events", "seed",
                "component", "main_component", "ranked", "ts_rank", "ts_rating", "ts_mu", "ts_sigma", "ccwm_rank",
-               "ccwm_avg", "opr_avg", "dpr_avg", "ccwm_events", "score", "coding", "driving", "last_match_at"]
+               "ccwm_avg", "opr_avg", "dpr_avg", "ccwm_events", "ccwm_matches", "score", "coding", "driving", "last_match_at"]
 SOLO_FIELDS = ["rank", "team", "name", "event_region", "grade", "score", "coding", "driving", "best_coding",
                "best_driving", "event", "event_id", "events", "coding_2nd", "driving_2nd", "coding_3rd",
                "driving_3rd", "event_2nd", "event_3rd", "best_coding_event", "best_driving_event",
@@ -1521,7 +1557,7 @@ def build_history(events, seedbook, by_event, info, ccwm_ev):
             cavg = round(cc[k][0] / cc[k][1], 2) if k in cc and cc[k][1] else None
             sc = [c for st, e2, c in solo.get(k, []) if (st, e2) <= ev_key]
             score = max(sc) if sc and max(sc) > 0 else None
-            value, _ = team_value(adj, tsr, cavg, t["n"], score)
+            value, _ = team_value(adj, tsr, cavg, t["n"], score, cc[k][1] if k in cc else None)
             hist.setdefault(k, []).append({
                 "event_id": ev["id"], "at": ev["start"] or None, "matches": t["n"], "rating": round(t["rating"], 1),
                 "adj_rating": adj, "ts_mu": round(mu, 2), "ts_sigma": round(sg, 2), "ts_rating": tsr,
@@ -1778,6 +1814,7 @@ def publish_json(a, rows, ws_rows, events, world, report, client, ccwm_ev, histo
                                  "draw_probability": TS_DRAW_P},
                    "curves": {"elo": [ELO_CENTER, ELO_SCALE], "ts": [TS_CENTER, TS_SCALE],
                               "ccwm": [CCWM_CENTER, CCWM_SCALE], "solo": [SOLO_CENTER, SOLO_SCALE]},
+                   "ccwm": {"ridge": CCWM_RIDGE, "min_team_matches": CCWM_MIN_MATCHES},
                    "min_matches_ranked": a.min_matches, "include_playoffs": a.include_playoffs,
                    "solo_prior": a.solo_prior},
         source={"api": "degraded" if bad else "ok", "last_event_list_at": None if a.event_ids else now}), force=a.heartbeat)
@@ -1967,6 +2004,7 @@ def main():
     add_extras(rows, ts, run_ccwm(events, ccwm_ev))
     add_profile(rows, world["meta"], team_regions_from_matches(events, world["info"]), ws_rows)
     add_value(rows)
+    value_report(rows)
     path = write_outputs(rows, a.out)
     if a.seed_check:
         seed_check(events, world, a.out)
