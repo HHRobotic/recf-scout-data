@@ -978,9 +978,9 @@
   "detail": ""
  },
  "550": {
-  "status": "empty",
+  "status": "ok",
   "name": "KCS RECF Achieve Qualifier",
-  "matches": 0,
+  "matches": 52,
   "detail": ""
  },
  "1296": {
@@ -1015,7 +1015,7 @@
  },
  "244": {
   "status": "future",
-  "name": "Highland Prep West  Robotics Qualifier",
+  "name": "Canecled- Highland Prep West  Robotics Qualifier",
   "matches": 0,
   "detail": ""
  },
