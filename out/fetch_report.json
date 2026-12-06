@@ -974,7 +974,7 @@
  "310": {
   "status": "ok",
   "name": "Air Capital Showdown Middle School Signature Event",
-  "matches": 112,
+  "matches": 118,
   "detail": ""
  },
  "550": {
@@ -1014,9 +1014,9 @@
   "detail": ""
  },
  "244": {
-  "status": "empty",
+  "status": "ok",
   "name": "Highland Prep West  Robotics Qualifier",
-  "matches": 0,
+  "matches": 42,
   "detail": ""
  },
  "284": {
@@ -1026,9 +1026,9 @@
   "detail": ""
  },
  "323": {
-  "status": "empty",
+  "status": "ok",
   "name": "Merry Buc-Mas Tournament",
-  "matches": 0,
+  "matches": 71,
   "detail": ""
  },
  "355": {
@@ -1044,9 +1044,9 @@
   "detail": ""
  },
  "437": {
-  "status": "empty",
+  "status": "ok",
   "name": "Menasha's Annual Achieve Robotics Tournament",
-  "matches": 0,
+  "matches": 71,
   "detail": ""
  },
  "461": {
@@ -1056,9 +1056,9 @@
   "detail": ""
  },
  "529": {
-  "status": "empty",
+  "status": "ok",
   "name": "Burkburnett Robotics Competition - Pinnacle ",
-  "matches": 0,
+  "matches": 28,
   "detail": ""
  },
  "579": {
@@ -1074,9 +1074,9 @@
   "detail": ""
  },
  "728": {
-  "status": "empty",
+  "status": "ok",
   "name": "West Oahu #2",
-  "matches": 0,
+  "matches": 61,
   "detail": ""
  },
  "752": {
