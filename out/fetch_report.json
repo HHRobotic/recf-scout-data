@@ -2465,12 +2465,6 @@
   "matches": 0,
   "detail": ""
  },
- "1258": {
-  "status": "future",
-  "name": "Harvey School RECF Qualifier",
-  "matches": 0,
-  "detail": ""
- },
  "1279": {
   "status": "future",
   "name": "Texas Robot Brawl Qualifier",
@@ -2630,6 +2624,12 @@
  "1233": {
   "status": "future",
   "name": "Applied Tech Final Qualifier",
+  "matches": 0,
+  "detail": ""
+ },
+ "1258": {
+  "status": "future",
+  "name": "Harvey School RECF Qualifier",
   "matches": 0,
   "detail": ""
  },
