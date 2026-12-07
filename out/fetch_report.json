@@ -2309,6 +2309,12 @@
   "matches": 0,
   "detail": ""
  },
+ "1326": {
+  "status": "future",
+  "name": "NBCP Winter Rumble #5",
+  "matches": 0,
+  "detail": ""
+ },
  "685": {
   "status": "future",
   "name": "2026-27 Westwood Winter Classic - MS",
@@ -2798,12 +2804,6 @@
  "693": {
   "status": "future",
   "name": "2027 West Virginia State Championship: Achieve HS",
-  "matches": 0,
-  "detail": ""
- },
- "1016": {
-  "status": "future",
-  "name": "Falcon Frenzy",
   "matches": 0,
   "detail": ""
  },
