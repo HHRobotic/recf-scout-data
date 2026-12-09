@@ -1679,6 +1679,12 @@
   "matches": 0,
   "detail": ""
  },
+ "1336": {
+  "status": "future",
+  "name": "ACPS Invitational District Tournament",
+  "matches": 0,
+  "detail": ""
+ },
  "875": {
   "status": "future",
   "name": "Sneaux Down Winter Achieve ",
@@ -2366,12 +2372,6 @@
  "846": {
   "status": "future",
   "name": "UIL - RECF Texas State Championships 5A",
-  "matches": 0,
-  "detail": ""
- },
- "1043": {
-  "status": "future",
-  "name": "White Mountain Last Chance Qualifier RECF Achieve Blended Tournament",
   "matches": 0,
   "detail": ""
  },
