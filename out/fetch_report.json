@@ -176,7 +176,7 @@
  "544": {
   "status": "ok",
   "name": "2026 Omaha North Fall Robotics League",
-  "matches": 12,
+  "matches": 16,
   "detail": ""
  },
  "664": {
@@ -2743,7 +2743,7 @@
  },
  "1217": {
   "status": "future",
-  "name": "Oregon RECF Championship",
+  "name": "2027 Oregon RECF Achieve State Championship",
   "matches": 0,
   "detail": ""
  },
@@ -2869,7 +2869,7 @@
  },
  "1119": {
   "status": "future",
-  "name": "2027 California Region 2 RECF Robotics Achieve High School Championship",
+  "name": "2027 California Region 2 RECF Robotics Achieve Championship",
   "matches": 0,
   "detail": ""
  },
