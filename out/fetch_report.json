@@ -1146,9 +1146,9 @@
   "detail": ""
  },
  "300": {
-  "status": "empty",
+  "status": "ok",
   "name": "SC - BRMS Clash of the Bots",
-  "matches": 0,
+  "matches": 76,
   "detail": ""
  },
  "1149": {
@@ -1212,9 +1212,9 @@
   "detail": ""
  },
  "390": {
-  "status": "empty",
+  "status": "ok",
   "name": "MARG RECF/Pinnacle MS/HS Competition",
-  "matches": 0,
+  "matches": 32,
   "detail": ""
  },
  "397": {
@@ -1242,9 +1242,9 @@
   "detail": ""
  },
  "536": {
-  "status": "empty",
+  "status": "ok",
   "name": "Conference Battle of the Bridge - MS",
-  "matches": 0,
+  "matches": 81,
   "detail": ""
  },
  "559": {
@@ -1266,9 +1266,9 @@
   "detail": ""
  },
  "622": {
-  "status": "empty",
+  "status": "ok",
   "name": "Pinnacle Knightmare @ UCF",
-  "matches": 0,
+  "matches": 39,
   "detail": ""
  },
  "648": {
@@ -1284,33 +1284,33 @@
   "detail": ""
  },
  "718": {
-  "status": "empty",
+  "status": "ok",
   "name": "Mount Academy 2026 RECF Achieve Robotics Competition",
-  "matches": 0,
+  "matches": 69,
   "detail": ""
  },
  "757": {
-  "status": "empty",
+  "status": "ok",
   "name": "Neenah's Merry RECmas ",
-  "matches": 0,
+  "matches": 65,
   "detail": ""
  },
  "767": {
-  "status": "empty",
+  "status": "ok",
   "name": "Pemibaker Robotics Tournament",
-  "matches": 0,
+  "matches": 70,
   "detail": ""
  },
  "791": {
-  "status": "empty",
+  "status": "ok",
   "name": "SoCal Greater LA Achieve Tournament",
-  "matches": 0,
+  "matches": 4,
   "detail": ""
  },
  "802": {
-  "status": "empty",
+  "status": "ok",
   "name": "Texas Deck the Bots RECF Achieve Robotics Competition ",
-  "matches": 0,
+  "matches": 90,
   "detail": ""
  },
  "950": {
