@@ -1178,7 +1178,7 @@
  "95": {
   "status": "ok",
   "name": "Framingham December Blended MS/ HS Tournament",
-  "matches": 17,
+  "matches": 70,
   "detail": ""
  },
  "136": {
@@ -1202,7 +1202,7 @@
  "269": {
   "status": "ok",
   "name": "CTEEA Masuk HS Qualifier",
-  "matches": 48,
+  "matches": 82,
   "detail": ""
  },
  "382": {
@@ -1218,9 +1218,9 @@
   "detail": ""
  },
  "397": {
-  "status": "empty",
+  "status": "ok",
   "name": "Onalaska RECF Pinnacle Blended Tournament",
-  "matches": 0,
+  "matches": 79,
   "detail": ""
  },
  "485": {
@@ -1230,9 +1230,9 @@
   "detail": ""
  },
  "492": {
-  "status": "empty",
+  "status": "ok",
   "name": "2026-2027 Viking HS Pinnacle",
-  "matches": 0,
+  "matches": 75,
   "detail": ""
  },
  "535": {
@@ -1272,9 +1272,9 @@
   "detail": ""
  },
  "648": {
-  "status": "empty",
+  "status": "ok",
   "name": "Omaha North HS Achieve ",
-  "matches": 0,
+  "matches": 47,
   "detail": ""
  },
  "649": {
