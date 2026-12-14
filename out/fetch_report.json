@@ -1224,9 +1224,9 @@
   "detail": ""
  },
  "485": {
-  "status": "empty",
+  "status": "ok",
   "name": "Texas USTEM Holiday Classic",
-  "matches": 0,
+  "matches": 40,
   "detail": ""
  },
  "492": {
@@ -1880,6 +1880,12 @@
  "895": {
   "status": "future",
   "name": "LEEP3 the Pinnacle of Robotics",
+  "matches": 0,
+  "detail": ""
+ },
+ "1358": {
+  "status": "future",
+  "name": "Trailblazer Bot Battle Solo Only",
   "matches": 0,
   "detail": ""
  },
