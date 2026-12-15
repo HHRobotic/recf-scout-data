@@ -1,0 +1,74 @@
+"""Prediction accuracy, overall and by region. Reads out/v1 only, so it makes no API calls.
+
+Walk-forward: each date's matches are predicted by a model fitted only on earlier dates,
+using only what was known before that date."""
+import collections, glob, json, pathlib
+import numpy as np
+
+H, EV, M = collections.defaultdict(list), {}, {}
+for f in glob.glob("out/v1/teams/*.json"):
+    team, d = pathlib.Path(f).stem, json.load(open(f, encoding="utf-8"))
+    EV[team] = {e["event_id"]: e for e in d["events"] if e.get("start")}
+    for x in d["matches"]:
+        if x.get("scored") and x.get("elo_before") is not None and x["event_id"] in EV[team]:
+            date = EV[team][x["event_id"]]["start"]
+            order = ({6: 2.5}.get(x["round"], x["round"]), x["matchnum"])
+            H[team].append((date, x["score_for"] - x["score_against"], x["event_id"], order, x["elo_before"]))
+            key = (date, x["event_id"], x["name"], x["round"], x["instance"])
+            M.setdefault(key, {})[x["color"]] = (team, x["partners"], x["score_for"])
+
+F = {}
+for team, rows in H.items():
+    for date, _, event, _, elo in sorted(rows, key=lambda r: (r[0], r[2], r[3])):
+        if (team, event) in F:
+            continue
+        past = [r[1] for r in rows if r[0] < date]
+        n = len(past)
+        old = [e for e in EV[team].values() if e["start"] < date]
+        def avg(k):
+            v = [e[k] for e in old if e.get(k) is not None]
+            return sum(v) / len(v) if v else 0
+        solo = max([(e.get("driver") or 0) + (e.get("programming") or 0) for e in old], default=0)
+        F[team, event] = [elo / 400, sum((m > 0) - (m < 0) for m in past) / (n + 8), np.log1p(n) / 4,
+                          avg("ccwm") / 50, avg("opr") / 50, avg("dpr") / 50, solo / 100]
+
+X, y, dates, events = [], [], [], []
+for key, v in sorted(M.items()):
+    if len(v) != 2 or v["red"][2] == v["blue"][2]:
+        continue
+    side = {c: np.mean([F[t, key[1]] for t in [v[c][0], *v[c][1]] if (t, key[1]) in F], axis=0) for c in v}
+    X.append(side["red"] - side["blue"])
+    y.append(v["red"][2] > v["blue"][2])
+    dates.append(key[0])
+    events.append(key[1])
+X, y, dates = np.array(X), np.array(y, float), np.array(dates)
+
+def fit(A, b):
+    w = np.zeros(A.shape[1])
+    for _ in range(30):
+        p = 1 / (1 + np.exp(-A @ w))
+        w += np.linalg.solve((A * (p * (1 - p))[:, None]).T @ A + np.eye(len(w)), A.T @ (b - p) - w)
+    return w
+
+listing = json.load(open("out/v1/events.json", encoding="utf-8"))
+listing = listing.get("events", listing) if isinstance(listing, dict) else listing
+region = {e["id"]: e.get("region") or "Unknown" for e in listing}
+tally = collections.defaultdict(lambda: [0, 0, 0])  # matches, model right, Elo right
+for date in sorted(set(dates)):
+    train, test = dates < date, np.flatnonzero(dates == date)
+    if train.sum() < 500:
+        continue
+    w, e = fit(X[train], y[train]), fit(X[train][:, :1], y[train])
+    for i in test:
+        model, elo = (X[i] @ w > 0) == y[i], (X[i, 0] * e[0] > 0) == y[i]
+        for k in ("", region.get(events[i], "Unknown")):
+            tally[k][0] += 1
+            tally[k][1] += int(model)
+            tally[k][2] += int(elo)
+
+row = lambda k: {"region": k, "matches": tally[k][0], "model": tally[k][1], "elo": tally[k][2]}
+out = {"overall": row(""), "regions": sorted((row(k) for k in list(tally) if k and tally[k][0] >= 30), key=lambda r: -r["matches"])}
+path, text = pathlib.Path("out/v1/accuracy.json"), json.dumps(out, separators=(",", ":"))
+if not path.exists() or path.read_text(encoding="utf-8") != text:
+    path.write_text(text, encoding="utf-8")
+print(out["overall"], len(out["regions"]), "regions")
