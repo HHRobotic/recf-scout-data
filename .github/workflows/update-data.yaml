@@ -139,6 +139,11 @@ jobs:
           RECF_TOKEN: ${{ secrets.RECF_TOKEN }}
         run: python add_elo_deltas.py --out out --cache cache
 
+      - name: Score prediction accuracy
+        run: |
+          python -m pip install numpy
+          python accuracy.py
+
       # --------------------------------------------------
       # 7. Check whether cache changed
       #
