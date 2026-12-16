@@ -115,3 +115,10 @@ file, body = pathlib.Path("out/v1/levels.json"), json.dumps(levels, sort_keys=Tr
 if not file.exists() or file.read_text(encoding="utf-8") != body:
     file.write_text(body, encoding="utf-8")
 print(len(levels), "event levels")
+
+# One competition level per team: the average over the events it has played. For the ratings table.
+team_levels = {team: round(float(np.mean(v))) for team, ev in EV.items() if (v := [levels[str(e)]["level"] for e in ev if str(e) in levels])}
+file, body = pathlib.Path("out/v1/team_levels.json"), json.dumps(team_levels, sort_keys=True, separators=(",", ":"))
+if not file.exists() or file.read_text(encoding="utf-8") != body:
+    file.write_text(body, encoding="utf-8")
+print(len(team_levels), "team levels")
