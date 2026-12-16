@@ -72,3 +72,22 @@ path, text = pathlib.Path("out/v1/accuracy.json"), json.dumps(out, separators=("
 if not path.exists() or path.read_text(encoding="utf-8") != text:
     path.write_text(text, encoding="utf-8")
 print(out["overall"], len(out["regions"]), "regions")
+
+# Per-event red win chances, as they would have been before each event, for the site's finished-match look-back.
+chances = collections.defaultdict(dict)
+keys = [k for k, v in sorted(M.items()) if len(v) == 2 and v["red"][2] != v["blue"][2]]
+for date in sorted(set(dates)):
+    train, test = dates < date, np.flatnonzero(dates == date)
+    if train.sum() < 500:
+        continue
+    w = fit(X[train], y[train])
+    for i in test:
+        red = M[keys[i]]["red"]
+        chances[events[i]][f"{keys[i][2]}|{','.join(sorted([red[0], *red[1]]))}"] = round(float(1 / (1 + np.exp(-X[i] @ w))), 3)
+folder = pathlib.Path("out/v1/predictions")
+folder.mkdir(exist_ok=True)
+for event, rows in chances.items():
+    file, body = folder / f"{event}.json", json.dumps(rows, sort_keys=True, separators=(",", ":"))
+    if not file.exists() or file.read_text(encoding="utf-8") != body:
+        file.write_text(body, encoding="utf-8")
+print(len(chances), "events with look-back chances")
