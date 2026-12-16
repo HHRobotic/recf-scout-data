@@ -91,3 +91,27 @@ for event, rows in chances.items():
     if not file.exists() or file.read_text(encoding="utf-8") != body:
         file.write_text(body, encoding="utf-8")
 print(len(chances), "events with look-back chances")
+
+# Competition level per event, 0 to 100 (50 is typical), from scores only so it works across regions.
+scores = collections.defaultdict(lambda: {"qual": [], "playoff": [], "margin": [], "top": 0})
+for key, v in M.items():
+    if len(v) == 2:
+        a, b = v["red"][2], v["blue"][2]
+        s = scores[key[1]]
+        s["qual" if key[3] == 2 else "playoff"].append(max(a, b))
+        s["margin"].append(abs(a - b))
+        s["top"] = max(s["top"], a, b)
+stats = {e: {"win": np.mean(s["qual"] or s["playoff"]), "top": s["top"], "playoff": np.mean(s["playoff"] or s["qual"]),
+             "margin": np.mean(s["margin"])} for e, s in scores.items()}
+ranked = {k: np.sort([s[k] for s in stats.values()]) for k in ("win", "top", "playoff", "margin")}
+
+def percentile(k, x):
+    return (np.searchsorted(ranked[k], x, "left") + np.searchsorted(ranked[k], x, "right")) / 2 / len(ranked[k]) * 100
+
+levels = {str(e): {"level": round(float(np.mean([percentile("win", s["win"]), percentile("top", s["top"]),
+                                                percentile("playoff", s["playoff"]), 100 - percentile("margin", s["margin"])]))),
+                   **{k: round(float(x), 1) for k, x in s.items()}} for e, s in stats.items()}
+file, body = pathlib.Path("out/v1/levels.json"), json.dumps(levels, sort_keys=True, separators=(",", ":"))
+if not file.exists() or file.read_text(encoding="utf-8") != body:
+    file.write_text(body, encoding="utf-8")
+print(len(levels), "event levels")
