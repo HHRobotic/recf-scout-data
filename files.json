@@ -1,0 +1,39 @@
+{
+  "name": "recf-scout-data",
+  "license": "CC0-1.0",
+  "base": "https://raw.githubusercontent.com/HHRobotic/recf-scout-data/main/out/v1/",
+  "files": [
+    {
+      "path": "meta.json",
+      "description": "Update time, method version, counts"
+    },
+    {
+      "path": "teams.json",
+      "description": "Team ratings and records"
+    },
+    {
+      "path": "teams/{team}.json",
+      "description": "One team: events and matches"
+    },
+    {
+      "path": "events.json",
+      "description": "Event list"
+    },
+    {
+      "path": "events/{id}.json",
+      "description": "One event: matches, rankings, solo scores"
+    },
+    {
+      "path": "regions.json",
+      "description": "Regional summaries"
+    },
+    {
+      "path": "solo.json",
+      "description": "Solo score rankings"
+    },
+    {
+      "path": "accuracy.json",
+      "description": "Prediction accuracy by region"
+    }
+  ]
+}
