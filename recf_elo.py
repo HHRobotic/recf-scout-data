@@ -1336,6 +1336,7 @@ def add_profile(rows, meta, match_regions, ws_rows):
 # (never percentiles or anything relative to other teams), so unchanged stats always give an unchanged value.
 #   curve = 100 / (1 + exp(-(x - center) / scale))
 # Elo and TrueSkill both measure match results (two models), so together they carry 55%.
+SOLO_POOR, SOLO_OK = 15.0, 25.0      # solo part (0-100): about 10 points or fewer, and about 23 points
 VALUE_WEIGHTS = {"elo": 30, "ts": 25, "ccwm": 15, "solo": 30}
 ELO_CENTER, ELO_SCALE = 1500.0, 60.0      # adj_rating: 1500 -> 50, 1575 -> ~78, 1675 (a dominant team) -> ~95, 1400 -> ~16
 TS_CENTER, TS_SCALE = 12.0, 7.0           # ts_rating (mu - 3 sigma): 12 (an average team) -> 50, 22 -> ~81, 32 (dominant) -> ~95
@@ -1369,6 +1370,13 @@ def team_value(adj_rating, ts_rating, ccwm_avg, matches, solo_score, ccwm_matche
     if not parts:
         return None, parts
     total = sum(VALUE_WEIGHTS[k] * v for k, v in parts.items()) / sum(VALUE_WEIGHTS[k] for k in parts)
+    others = {k: v for k, v in parts.items() if k != "solo"}
+    if "solo" in parts and others:
+        without = sum(VALUE_WEIGHTS[k] * v for k, v in others.items()) / sum(VALUE_WEIGHTS[k] for k in others)
+        # A solo score only ever raises the value, unless it is very low (a sign of a weak team or weak competition):
+        # at SOLO_POOR or below it counts in full, and by SOLO_OK it can no longer lower anything.
+        keep = max(0.0, min(1.0, (parts["solo"] - SOLO_POOR) / (SOLO_OK - SOLO_POOR)))
+        total += keep * max(0.0, without - total)
     return int(max(0.0, min(100.0, total)) + 0.5), parts
 
 
@@ -1503,7 +1511,7 @@ def write_outputs(rows, out_dir):
 
 # ----------------------------- history + JSON publishing ------------------
 SCHEMA_VERSION = 1
-METHOD_VERSION = "2026.11.8"          # bump whenever a rating / value constant changes
+METHOD_VERSION = "2026.11.9"          # bump whenever a rating / value constant changes
 TEST_EVENT_PATTERN = re.compile(r"\b(test|tests|testing|demo|sandbox)\b", re.I)
 LIVE_HOURS_AFTER_END = 36
 TEAM_FIELDS = ["team", "name", "organization", "region", "grade", "value", "value_elo", "value_ts", "value_ccwm",
