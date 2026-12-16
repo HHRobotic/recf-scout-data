@@ -103,15 +103,27 @@ for key, v in M.items():
         s["top"] = max(s["top"], a, b)
 stats = {e: {"win": np.mean(s["qual"] or s["playoff"]), "top": s["top"], "playoff": np.mean(s["playoff"] or s["qual"]),
              "margin": np.mean(s["margin"])} for e, s in scores.items()}
-ranked = {k: np.sort([s[k] for s in stats.values()]) for k in ("win", "top", "playoff", "margin")}
+starts = {e: EV[t][e]["start"][:10] for t, e in F}
 
-def percentile(k, x):
-    return (np.searchsorted(ranked[k], x, "left") + np.searchsorted(ranked[k], x, "right")) / 2 / len(ranked[k]) * 100
+# An event's level is worked out once, from events held up to its date, then kept for good.
+file = pathlib.Path("out/v1/levels.json")
+levels = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
+levels = {e: row for e, row in levels.items() if row.get("frozen")}
 
-levels = {str(e): {"level": round(float(np.mean([percentile("win", s["win"]), percentile("top", s["top"]),
-                                                percentile("playoff", s["playoff"]), 100 - percentile("margin", s["margin"])]))),
-                   **{k: round(float(x), 1) for k, x in s.items()}} for e, s in stats.items()}
-file, body = pathlib.Path("out/v1/levels.json"), json.dumps(levels, sort_keys=True, separators=(",", ":"))
+def percentile(k, x, pool):
+    values = np.sort([stats[i][k] for i in pool])
+    return (np.searchsorted(values, x, "left") + np.searchsorted(values, x, "right")) / 2 / len(values) * 100
+
+for e, s in stats.items():
+    if str(e) in levels or e not in starts:
+        continue
+    pool = [i for i in stats if i in starts and starts[i] <= starts[e]]
+    raw = np.mean([percentile("win", s["win"], pool), percentile("top", s["top"], pool),
+                   percentile("playoff", s["playoff"], pool), 100 - percentile("margin", s["margin"], pool)])
+    n = len(pool)  # early in a season there is little to compare with, so stay near 50
+    levels[str(e)] = {"level": round(float(50 + (raw - 50) * n / (n + 10))), "frozen": True,
+                      **{k: round(float(x), 1) for k, x in s.items()}}
+body = json.dumps(levels, sort_keys=True, separators=(",", ":"))
 if not file.exists() or file.read_text(encoding="utf-8") != body:
     file.write_text(body, encoding="utf-8")
 print(len(levels), "event levels")
