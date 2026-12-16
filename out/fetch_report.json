@@ -1247,12 +1247,6 @@
   "matches": 91,
   "detail": ""
  },
- "559": {
-  "status": "empty",
-  "name": "Phoenix Annual Winter Classic",
-  "matches": 0,
-  "detail": ""
- },
  "569": {
   "status": "empty",
   "name": "RECF-Archieve \u9ad8\u77bb\u8fdc\u77a9\u673a\u5668\u4eba\u7ade\u8d5b\u6d59\u6c5f\u7701\u5927\u533a\u8d5b",
@@ -2120,6 +2114,12 @@
  "526": {
   "status": "future",
   "name": "Cheney Cardinal Clash VIII",
+  "matches": 0,
+  "detail": ""
+ },
+ "559": {
+  "status": "empty",
+  "name": "Phoenix Annual Winter Classic",
   "matches": 0,
   "detail": ""
  },
