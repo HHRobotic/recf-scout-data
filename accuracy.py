@@ -108,7 +108,7 @@ starts = {e: EV[t][e]["start"][:10] for t, e in F}
 # An event's level is worked out once, from events held up to its date, then kept for good.
 file = pathlib.Path("out/v1/levels.json")
 levels = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
-levels = {e: row for e, row in levels.items() if row.get("frozen")}
+levels = {e: row for e, row in levels.items() if row.get("frozen") == 2}
 
 def percentile(k, x, pool):
     values = np.sort([stats[i][k] for i in pool])
@@ -119,9 +119,9 @@ for e, s in stats.items():
         continue
     pool = [i for i in stats if i in starts and starts[i] <= starts[e]]
     raw = np.mean([percentile("win", s["win"], pool), percentile("top", s["top"], pool),
-                   percentile("playoff", s["playoff"], pool), 100 - percentile("margin", s["margin"], pool)])
+                   percentile("playoff", s["playoff"], pool)])
     n = len(pool)  # early in a season there is little to compare with, so stay near 50
-    levels[str(e)] = {"level": round(float(50 + (raw - 50) * n / (n + 10))), "frozen": True,
+    levels[str(e)] = {"level": round(float(50 + (raw - 50) * n / (n + 10))), "frozen": 2,
                       **{k: round(float(x), 1) for k, x in s.items()}}
 body = json.dumps(levels, sort_keys=True, separators=(",", ":"))
 if not file.exists() or file.read_text(encoding="utf-8") != body:
