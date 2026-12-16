@@ -373,8 +373,8 @@ def empty_hours(ev, a):
     start = parse_iso((ev or {}).get("start"))
     if not start or start > _now():
         return a.empty_ttl_hours
-    if is_recent(ev, a.waiting_days):
-        return a.waiting_ttl_hours
+    if is_recent(ev, getattr(a, "waiting_days", 4)):
+        return getattr(a, "waiting_ttl_hours", 0.15)
     return a.empty_ttl_hours if is_recent(ev, 14) else 168
 
 
