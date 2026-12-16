@@ -367,6 +367,17 @@ def is_recent(ev, days):
     return bool(end) and (_now() - end).total_seconds() < days * 86400
 
 
+def empty_hours(ev, a):
+    """How long to trust an empty answer. Results are published only once a competition has finished,
+    so events in that window are checked every run, and long-finished empty ones only weekly."""
+    start = parse_iso((ev or {}).get("start"))
+    if not start or start > _now():
+        return a.empty_ttl_hours
+    if is_recent(ev, a.waiting_days):
+        return a.waiting_ttl_hours
+    return a.empty_ttl_hours if is_recent(ev, 14) else 168
+
+
 def list_events_api(client, prefix="ACH"):
     rows = client.cached("events_list", lambda: client.paged("/events"), lambda d: 1)
     ids = []
@@ -544,7 +555,7 @@ def load_event(client, eid, a):
         res.update(status="future")
         return res
     recent = is_recent(ev, a.recent_days)
-    ttl_for = lambda d: a.empty_ttl_hours if not d else (a.recent_ttl_hours if recent else None)
+    ttl_for = lambda d: empty_hours(ev, a) if not d else (a.recent_ttl_hours if recent else None)
     matches, failed, jm = [], [], []
     for d in ev.get("divisions") or []:
         try:
@@ -574,8 +585,8 @@ def load_event(client, eid, a):
     return res
 
 
-def _ttl_fn(a, recent):
-    return lambda d: a.empty_ttl_hours if not d else (a.recent_ttl_hours if recent else None)
+def _ttl_fn(a, recent, ev=None):
+    return lambda d: (max(empty_hours(ev, a), 1) if ev else a.empty_ttl_hours) if not d else (a.recent_ttl_hours if recent else None)
 
 
 def event_info(client, eid):
@@ -597,7 +608,7 @@ def load_skills(client, eids, a):
         info[eid], ev = event_info(client, eid)
         try:
             rows = client.cached(f"skills_{eid}", lambda eid=eid: client.paged(f"/events/{eid}/skills"),
-                                 _ttl_fn(a, bool(ev) and is_recent(ev, a.recent_days)))
+                                 _ttl_fn(a, bool(ev) and is_recent(ev, a.recent_days), ev))
         except FetchError:
             failed.append(eid)
             continue
@@ -779,7 +790,7 @@ def load_rankings(client, eids, a):
             try:
                 rows = client.cached(f"rankings_{eid}_{d['id']}",
                                      lambda eid=eid, d=d: client.paged(f"/events/{eid}/divisions/{d['id']}/rankings"),
-                                     _ttl_fn(a, recent))
+                                     _ttl_fn(a, recent, ev))
             except NotFound:
                 misses += 1
                 if misses >= 3 and not got:
@@ -1383,7 +1394,7 @@ def cache_awards(client, eids, a):
         ev = rec[0] if rec and isinstance(rec[0], dict) else {}
         try:
             client.cached(f"awards_{eid}", lambda eid=eid: client.paged(f"/events/{eid}/awards"),
-                          _ttl_fn(a, bool(ev) and is_recent(ev, a.recent_days)))
+                          _ttl_fn(a, bool(ev) and is_recent(ev, a.recent_days), ev))
         except NotFound:
             misses += 1
             if misses >= 3 and not got:
@@ -1933,6 +1944,8 @@ def main():
     ap.add_argument("--max-cooldowns", type=int, default=4, help="give up (progress saved) after this many")
     ap.add_argument("--recent-days", type=float, default=3, help="events this recent get re-fetched periodically")
     ap.add_argument("--recent-ttl-hours", type=float, default=6)
+    ap.add_argument("--waiting-ttl-hours", type=float, default=0.15, help="re-check events still waiting for results (0.15 = every 10 minute run)")
+    ap.add_argument("--waiting-days", type=float, default=4, help="how long after it ends an event counts as waiting")
     ap.add_argument("--empty-ttl-hours", type=float, default=24, help="re-check 'no matches' results after this long")
     ap.add_argument("--max-age-hours", type=float, help=argparse.SUPPRESS)  # old flag, ignored
     ap.add_argument("--event-ids", help="text file of event IDs (skips discovery)")
