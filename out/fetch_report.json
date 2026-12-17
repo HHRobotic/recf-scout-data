@@ -11,12 +11,6 @@
   "matches": 0,
   "detail": ""
  },
- "899": {
-  "status": "empty",
-  "name": "2027 Southern California RECF Achieve Regional Championship - High School",
-  "matches": 0,
-  "detail": ""
- },
  "1209": {
   "status": "empty",
   "name": "2027 Southern California RECF Achieve Regional Championship - Middle School",
@@ -2870,6 +2864,12 @@
  "693": {
   "status": "future",
   "name": "2027 West Virginia State Championship: Achieve HS",
+  "matches": 0,
+  "detail": ""
+ },
+ "899": {
+  "status": "empty",
+  "name": "2027 Southern California RECF Achieve Regional Championship - High School",
   "matches": 0,
   "detail": ""
  },
