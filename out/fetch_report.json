@@ -132,9 +132,9 @@
   "detail": ""
  },
  "253": {
-  "status": "empty",
+  "status": "ok",
   "name": "Horizon West Robotics Pinnacle Challenge (Achieve)",
-  "matches": 0,
+  "matches": 36,
   "detail": ""
  },
  "458": {
@@ -253,7 +253,7 @@
  },
  "254": {
   "status": "empty",
-  "name": "Australia Solo Remote Matches ACHIEVE (Non-Sydney)",
+  "name": "*CANCELED* Australia Solo Remote Matches ACHIEVE (Non-Sydney)",
   "matches": 0,
   "detail": ""
  },
