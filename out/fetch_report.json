@@ -1380,9 +1380,9 @@
   "detail": ""
  },
  "435": {
-  "status": "empty",
+  "status": "ok",
   "name": "CTEEA Middletown HS Qualifier ",
-  "matches": 0,
+  "matches": 90,
   "detail": ""
  },
  "1071": {
@@ -1394,7 +1394,7 @@
  "1078": {
   "status": "ok",
   "name": "Husky Robotics Blended Pinnacle Tournament",
-  "matches": 10,
+  "matches": 36,
   "detail": ""
  },
  "1348": {
